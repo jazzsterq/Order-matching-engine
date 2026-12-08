@@ -1,134 +1,66 @@
 # Toy Order Matching Engine (C++)
 
-A **single-threaded, price–time priority order matching engine** implemented in modern C++.
-This project is designed as a **learning and demonstration system** to explore data structures, invariants, and performance trade-offs commonly found in real-world trading systems.
+A single-threaded, price–time priority order matching engine written in modern C++. Built as an educational system to explore order book data structures, matching invariants, determinism, and low-latency design trade-offs.
 
 ---
 
-## ✨ Features
+## Features
 
-* **Price–time priority matching**
-
-  * Best price first
-  * FIFO matching within the same price level
-* **Immediate matching on order placement**
-* **Partial and full fills**
-* **Order cancellation by order ID**
-* **Efficient best bid / best ask queries**
-* Clean separation between:
-
-  * Matching logic
-  * Order book representation
-  * Data structures
+- **Price–time priority matching:** Best price first, with strict first-in, first-out (FIFO) ordering within each price level.
+- **Immediate matching:** Incoming orders match on placement against resting liquidity.
+- **Partial and full fills:** Handles both complete executions and remaining unfilled quantities.
+- **Order cancellation:** Supports canceling resting orders by order ID.
+- **Top-of-book queries:** Fast access to the best bid and best ask.
+- **Modular separation:** Decouples matching semantics, order book state, and underlying data structures.
 
 ---
 
-## 📐 Design Overview
+## Architecture & Data Structures
 
-### Order Book Structure
+Each side of the book (`BUY` and `SELL`) combines three structures:
 
-Each side of the book (BUY / SELL) is implemented as:
+- **`std::map<Price, LinkedList<Order>>`**
+  - Keeps price levels sorted.
+  - Provides direct access to the best bid and best ask via `begin()` and `--end()` (note: `std::map` access/insertion/erasure is logarithmic in the number of price levels, while top-of-book iterators give direct access to the extreme price level).
+- **`LinkedList<Order>`**
+  - Preserves arrival order (FIFO) at a given price level.
+  - Supports O(1) push/pop and node removal when the node handle is known.
+- **`std::unordered_map<OrderId, Node*>`**
+  - Maps each active order ID to its list node for O(1) lookup and cancellation without scanning price levels.
 
-* `std::map<price, LinkedList<Order>>`
+### Key Invariants
 
-  * Maintains sorted price levels
-  * Enables O(1) access to best bid / ask via `begin()` / `--end()`
-* `LinkedList<Order>`
-
-  * Preserves FIFO ordering at each price level
-  * Provides O(1) insertion and removal
-* `unordered_map<orderId, Node*>`
-
-  * Enables O(1) cancellation by order ID
-
-This design ensures:
-
-* No stale price levels
-* Deterministic matching behavior
-* Efficient cancellation without scanning the book
+- **No empty/stale price levels:** Price levels are removed when their order queue becomes empty so best bid/ask pointers always reflect live liquidity.
+- **Deterministic execution:** Strict price–time ordering ensures reproducible fills for a given input stream.
+- **Live quantity only:** Cancellations remove only unexecuted remaining quantity; already-filled portions are untouched.
 
 ---
 
-## ⚙️ Matching Semantics
+## Matching Rules
 
-* Orders are matched **immediately** upon placement.
-* A BUY order matches against the lowest available SELL prices.
-* A SELL order matches against the highest available BUY prices.
-* Matching continues until:
-
-  * The incoming order is fully filled, or
-  * No compatible price levels remain.
-* Any remaining quantity is inserted into the book.
-* Cancellations only affect **remaining live quantity**.
+1. **Immediate evaluation:** A new order attempts to match as soon as it arrives.
+2. **Price crossing:**
+   - A `BUY` order matches against resting `SELL` orders at prices less than or equal to the buy price, starting from the lowest sell price.
+   - A `SELL` order matches against resting `BUY` orders at prices greater than or equal to the sell price, starting from the highest buy price.
+3. **Termination & resting:** Matching stops when the incoming order is completely filled or no compatible opposing price levels remain. Any unfilled quantity is appended to the appropriate side of the book.
 
 ---
 
-## 🧵 Threading Model
+## Threading Model
 
-The matching engine itself is **single-threaded**.
+The matching engine runs on a **single thread** by design:
 
-This is intentional:
+- Strict price–time serialization avoids race conditions and ambiguous event ordering.
+- Deterministic replay is straightforward when state transitions are sequential.
+- Avoiding locks on the hot matching path keeps latency predictable and design complexity low.
 
-* Price–time priority requires strict ordering
-* Deterministic behavior is critical
-* Locking inside the matching path increases latency and complexity
-
-In real systems, parallelism typically exists *around* the matching engine
-(IO, parsing, risk checks), not inside it.
+In production architectures, concurrency typically sits outside the matching core—handling network I/O, message decoding, persistence, and pre-trade risk checks.
 
 ---
 
-## 🛠️ Build & Run
+## Build & Run
 
 ### Compile
 
 ```bash
 g++ -std=c++17 -O2 main.cpp orderMatching.cpp -o matcher
-```
-
-### Run
-
-```bash
-./matcher
-```
-
-Input is read from `stdin` in the following format:
-
-```
-PLACE <orderId> <BUY/SELL> <price> <quantity>
-CANCEL <orderId>
-QUERY
-```
-
----
-
-## 📌 Example
-
-Input:
-
-```
-6
-PLACE 1 BUY 100 10
-PLACE 2 SELL 100 5
-QUERY
-CANCEL 2
-QUERY
-PLACE 3 SELL 99 3
-```
-
----
-
-## 📚 Motivation
-
-This project was built to:
-
-* Deepen understanding of low-latency system design
-* Practice writing correctness-focused C++
-* Explore how real trading engines reason about performance and determinism
-
----
-
-## 📄 License
-
-This project is released for educational purposes.
-Feel free to explore, fork, or adapt it for learning.
